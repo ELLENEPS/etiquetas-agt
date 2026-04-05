@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from 'react';
-import Image from 'next/image';
+import Head from 'next/head';
 
 // Declara as bibliotecas no escopo global para o TypeScript
 declare global {
@@ -9,29 +9,32 @@ declare global {
     Papa: any;
     jspdf: any;
     bwipjs: any;
+    JSZip: any;
   }
 }
 
-// Interface atualizada para os dados da Etiqueta Master AGT
+// Interface para os dados da Etiqueta Master AGT
 interface CsvRow {
-  MODELO: string;        // Ex: AGT-SFT1
-  QUANTIDADE: string;    // Ex: 20
-  PESO_BRUTO: string;    // Ex: 14,40
-  PESO_LIQUIDO: string;  // Ex: 13,60
-  DIMENSOES: string;     // Ex: 555 x 365 x 385
-  EAN: string;          // Código de barras superior
-  DUN: string;          // Código de barras inferior (Caixa Master)
+  MODELO: string;
+  QUANTIDADE: string;
+  PESO_BRUTO: string;
+  PESO_LIQUIDO: string;
+  DIMENSOES: string;
+  EAN: string;
+  DUN: string;
   QTD_ETIQUETAS?: string;
 }
 
-export default function HomePage() {
+export default function EtiquetasMasterPage() {
   const [csvData, setCsvData] = useState<CsvRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [fileName, setFileName] = useState('');
   const [error, setError] = useState('');
   const [scriptsLoaded, setScriptsLoaded] = useState(false);
+  const [timestamp, setTimestamp] = useState(0);
 
   useEffect(() => {
+    setTimestamp(new Date().getTime());
     const loadScript = (src: string) => {
       return new Promise((resolve, reject) => {
         const script = document.createElement('script');
@@ -46,20 +49,21 @@ export default function HomePage() {
     Promise.all([
       loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'),
       loadScript('https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js'),
-      loadScript('https://cdn.jsdelivr.net/npm/bwip-js@4.1.0/dist/bwip-js.min.js')
+      loadScript('https://cdn.jsdelivr.net/npm/bwip-js@4.1.0/dist/bwip-js.min.js'),
+      loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js')
     ]).then(() => {
       setScriptsLoaded(true);
     }).catch(err => {
-      console.error("Falha ao carregar os scripts necessários:", err);
-      setError("Não foi possível carregar as dependências. Verifique sua conexão e recarregue a página.");
+      console.error("Falha ao carregar scripts:", err);
+      setError("Erro ao carregar dependências. Verifique sua conexão.");
     });
   }, []);
 
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      if (file.type !== 'text/csv' && !file.name.endsWith('.csv')) {
-        setError('Por favor, selecione um arquivo .csv');
+      if (!file.name.endsWith('.csv')) {
+        setError('Por favor, selecione um arquivo .csv válido.');
         return;
       }
       
@@ -70,22 +74,18 @@ export default function HomePage() {
         skipEmptyLines: true,
         delimiter: ";",
         complete: (results: any) => {
-          // Colunas obrigatórias para o modelo AGT
           const requiredColumns = ['MODELO', 'QUANTIDADE', 'PESO_BRUTO', 'PESO_LIQUIDO', 'DIMENSOES', 'EAN', 'DUN'];
           const fileColumns = results.meta.fields || [];
           const missingColumns = requiredColumns.filter(col => !fileColumns.includes(col));
 
           if (missingColumns.length > 0) {
-            setError(`O arquivo CSV não contém as colunas obrigatórias: ${missingColumns.join(', ')}`);
+            setError(`O CSV está sem as colunas obrigatórias: ${missingColumns.join(', ')}`);
             setCsvData([]);
             return;
           }
-
           setCsvData(results.data);
         },
-        error: (err: any) => {
-            setError(`Erro ao processar o arquivo: ${err.message}`);
-        }
+        error: (err: any) => setError(`Erro no processamento: ${err.message}`)
       });
     }
   };
@@ -94,236 +94,202 @@ export default function HomePage() {
     const csvContent = "\uFEFFMODELO;QUANTIDADE;PESO_BRUTO;PESO_LIQUIDO;DIMENSOES;EAN;DUN;QTD_ETIQUETAS\n" +
                        "AGT-SFT1;20;14,40;13,60;555 x 365 x 385;7898663992717;17898663996118;1";
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement("a");
     const url = URL.createObjectURL(blob);
-    link.setAttribute("href", url);
-    link.setAttribute("download", "modelo_etiquetas_agt.csv");
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "modelo_etiquetas_agt.csv";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
-  
+
   const generatePDF = async () => {
-    if (csvData.length === 0) {
-      setError("Nenhum dado válido para gerar as etiquetas.");
-      return;
-    }
+    if (csvData.length === 0) return;
     setLoading(true);
     setError('');
 
-    // Configuração PDF: 10cm x 7cm (100mm x 70mm)
-    const doc = new window.jspdf.jsPDF({
-      orientation: 'landscape',
-      unit: 'mm',
-      format: [100, 70], 
-    });
+    const zip = new window.JSZip();
 
-    // Função para gerar Barcode
-    const generateBarcodeImage = (text: string, bcid: string, includeText: boolean): Promise<string> => {
+    const generateBarcodeImage = (text: string): Promise<string> => {
       return new Promise((resolve, reject) => {
+        let cleanText = text.toString().trim().replace(/\s/g, ''); 
         const canvas = document.createElement('canvas');
         try {
           window.bwipjs.toCanvas(canvas, {
-            bcid: bcid, // 'ean13' ou 'code128' ou 'itf14'
-            text: text,
+            bcid: 'code128', 
+            text: cleanText,
             scale: 3,
             height: 10,
-            includetext: includeText,
+            includetext: true,
             textxalign: 'center',
           });
           resolve(canvas.toDataURL("image/png"));
-        } catch (e) { reject(e); }
+        } catch (e) { 
+            reject(new Error(`Código "${cleanText}" inválido.`)); 
+        }
       });
     };
 
-    let isFirstPage = true;
-
-    for (const row of csvData) {
-        // Validação básica de linha vazia
+    try {
+      for (const row of csvData) {
         if (!row.MODELO) continue;
+        
+        const doc = new window.jspdf.jsPDF({
+          orientation: 'landscape',
+          unit: 'mm',
+          format: [100, 70], 
+        });
 
         const quantity = parseInt(row.QTD_ETIQUETAS || '1', 10);
-        
-        try {
-            // Gera as imagens dos códigos de barras
-            const barcodeTop = await generateBarcodeImage(row.EAN, 'ean13', true);
-            const barcodeBottom = await generateBarcodeImage(row.DUN, 'code128', true);
+        const barcodeTop = await generateBarcodeImage(row.EAN);
+        const barcodeBottom = await generateBarcodeImage(row.DUN);
 
-            for (let i = 0; i < quantity; i++) {
-                if (!isFirstPage) doc.addPage();
-                isFirstPage = false;
+        for (let i = 0; i < quantity; i++) {
+          if (i > 0) doc.addPage();
 
-                const pageW = 100;
-                const pageH = 70;
+          const pageW = 100;
+          const pageH = 70;
 
-                // --- 1. CABEÇALHO (MODO ECONÔMICO) ---
-                // Removemos o retângulo preto de fundo para economizar tinta
-                // doc.setFillColor(26, 26, 26); 
-                // doc.rect(0, 0, pageW, 16, 'F'); 
-                
-                // Texto agora é PRETO (antes era branco)
-                doc.setTextColor(0, 0, 0); 
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(26);
-                
-                // Centraliza o modelo no topo
-                doc.text(row.MODELO, pageW / 2, 11, { align: 'center' });
-                
-                // Adicionei uma linha fina embaixo do título para separar visualmente
-                doc.setLineWidth(0.5);
-                doc.line(2, 14, pageW - 2, 14);
+          // --- CABEÇALHO INVERTIDO ---
+          doc.setFillColor(0, 0, 0); 
+          doc.rect(0, 0, pageW, 16, 'F'); 
+          
+          doc.setTextColor(255, 255, 255); 
+          doc.setFont("Helvetica", "bold");
+          doc.setFontSize(26);
+          doc.text(row.MODELO, pageW / 2, 11, { align: 'center' });
 
-                // --- CONFIGURAÇÃO DE TEXTO DA ETIQUETA ---
-                doc.setTextColor(0, 0, 0); // Garante preto para o resto
-                
-                // Posições X
-                const col1LabelX = 4;
-                const col1ValueX = 28;
-                
-                // --- LINHA 1: QTY ---
-                let currentY = 26;
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(10);
-                doc.text("QTY.:", col1LabelX, currentY);
-                doc.setFont("Helvetica", "normal");
-                doc.setFontSize(7);
-                doc.text("Quantidade Total", col1LabelX, currentY + 3.5);
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(14);
-                doc.text(`${row.QUANTIDADE} unid.`, col1ValueX, currentY + 1);
+          // --- DADOS DA ETIQUETA ---
+          doc.setTextColor(0, 0, 0); 
+          const colL = 4;
+          const valL = 28;
+          
+          const addLabelRow = (label: string, desc: string, value: string, y: number, fSize: number = 14) => {
+            doc.setFont("Helvetica", "bold"); doc.setFontSize(10); doc.text(label, colL, y);
+            doc.setFont("Helvetica", "normal"); doc.setFontSize(7); doc.text(desc, colL, y + 3.5);
+            doc.setFont("Helvetica", "bold"); doc.setFontSize(fSize); doc.text(value, valL, y + 1);
+          };
 
-                // --- LINHA 2: GW (Peso Bruto) ---
-                currentY = 38;
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(10);
-                doc.text("GW.:", col1LabelX, currentY);
-                doc.setFont("Helvetica", "normal");
-                doc.setFontSize(7);
-                doc.text("Peso Bruto", col1LabelX, currentY + 3.5);
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(14);
-                doc.text(`${row.PESO_BRUTO} kg`, col1ValueX, currentY + 1);
+          addLabelRow("QTY.:", "Quantidade Total", `${row.QUANTIDADE} unid.`, 26);
+          addLabelRow("GW.:", "Peso Bruto", `${row.PESO_BRUTO} kg`, 38);
+          addLabelRow("NW.:", "Peso Líquido", `${row.PESO_LIQUIDO} kg`, 50);
+          addLabelRow("MEAS.:", "Dimensões", `${row.DIMENSOES} mm`, 62, 12);
 
-                // --- LINHA 3: NW (Peso Líquido) ---
-                currentY = 50;
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(10);
-                doc.text("NW.:", col1LabelX, currentY);
-                doc.setFont("Helvetica", "normal");
-                doc.setFontSize(7);
-                doc.text("Peso Líquido", col1LabelX, currentY + 3.5);
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(14);
-                doc.text(`${row.PESO_LIQUIDO} kg`, col1ValueX, currentY + 1);
+          doc.addImage(barcodeTop, 'PNG', 50, 20, 45, 12);
+          doc.addImage(barcodeBottom, 'PNG', 50, 47, 45, 12);
 
-                // --- LINHA 4: MEAS (Dimensões) ---
-                currentY = 62;
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(10);
-                doc.text("MEAS.:", col1LabelX, currentY);
-                doc.setFont("Helvetica", "normal");
-                doc.setFontSize(7);
-                doc.text("Dimensões", col1LabelX, currentY + 3.5);
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(12); 
-                doc.text(`${row.DIMENSOES} mm`, col1ValueX, currentY + 1);
-
-                // --- COLUNA DIREITA (CÓDIGOS DE BARRAS) ---
-                // Ajuste aqui para controlar a posição e largura do DUN
-                const barcodeX = 50;
-                const barcodeW = 45; // Aumente aqui se quiser o código mais largo
-
-                // Barcode 1 (Topo)
-                doc.addImage(barcodeTop, 'PNG', barcodeX, 18, barcodeW, 12);
-                
-                // Barcode 2 (Baixo)
-                //const boxX = barcodeX - 1;
-                const boxY = 44;
-                //const boxW = barcodeW + 2;
-                const boxH = 14;
-                
-                doc.setLineWidth(1.5);
-                doc.setDrawColor(0);
-                //doc.rect(boxX, boxY, boxW, boxH);
-                
-                doc.addImage(barcodeBottom, 'PNG', barcodeX, boxY + 1, barcodeW, boxH - 2);
-
-                // --- RODAPÉ LOGO ---
-                doc.setFont("Helvetica", "bold");
-                doc.setFontSize(10);
-                doc.text("AGETHERM", pageW - 4, pageH - 3, { align: 'right' });
-
-            }
-        } catch (e) {
-            const errorMessage = e instanceof Error ? e.message : String(e);
-            setError(`Erro ao gerar etiqueta para ${row.MODELO}: ${errorMessage}`);
-            console.error(e);
-            continue; 
+          doc.setFont("Helvetica", "bold");
+          doc.setFontSize(10);
+          doc.text("AGETHERM", pageW - 4, pageH - 3, { align: 'right' });
         }
+
+        // Adiciona o PDF gerado ao arquivo ZIP em vez de baixar imediatamente
+        const pdfBlob = doc.output('blob');
+        const safeFileName = `${row.MODELO.replace(/[^a-z0-9]/gi, '_')}.pdf`;
+        zip.file(safeFileName, pdfBlob);
+      }
+
+      // Gera o arquivo ZIP e dispara o download único
+      const zipContent = await zip.generateAsync({ type: 'blob' });
+      const zipUrl = URL.createObjectURL(zipContent);
+      const link = document.createElement('a');
+      link.href = zipUrl;
+      link.download = "etiquetas_master_agetherm.zip";
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+    } catch (e: any) {
+      setError(`Erro ao processar etiquetas: ${e.message}`);
+    } finally {
+      setLoading(false);
     }
-
-    if (!error) doc.save("etiquetas_master.pdf");
-    setLoading(false);
   };
-  
+
+  const labelStyles = "block font-bold text-[#002B5B] text-xs uppercase mb-1";
+
   return (
-    <div className="bg-gray-900 min-h-screen flex flex-col items-center justify-center p-4 text-gray-100">
-        <div className="w-full max-w-lg bg-gray-800 rounded-2xl shadow-xl p-8 space-y-6">
-            <div className='text-center'>
-                
-                <Image
-                  src="/logo.png"
-                  alt="Logo da sua Empresa"
-                  width={160}
-                  height={160}
-                  className="w-40 h-auto mx-auto mb-4"
-                />
+    <div className="min-h-screen bg-gray-100 p-4 md:p-8 font-sans">
+      <Head>
+        <title>Agetherm - Gerador de Etiquetas Master</title>
+      </Head>
 
-                <h1 className="text-3xl font-bold text-white">Etiqueta Master (AGT)</h1>
-                <p className="text-gray-400 mt-2">Gera etiquetas 10x7cm</p>
-                {!scriptsLoaded && !error && <p className="text-yellow-400 text-sm mt-2">Carregando dependências...</p>}
-            </div>
-
-            {error && (
-                <div className="bg-red-500/20 border border-red-500 text-red-300 px-4 py-3 rounded-lg text-sm">
-                    <p>{error}</p>
-                </div>
-            )}
-            
-            <div className="space-y-4">
-                <p className="text-sm font-medium text-gray-300">Faça o upload do arquivo CSV:</p>
-                
-                <label htmlFor="file-upload" className={`w-full cursor-pointer bg-gray-700 hover:bg-gray-600 transition-colors text-white font-bold py-3 px-4 rounded-lg flex items-center justify-center ${!scriptsLoaded ? 'opacity-50 cursor-not-allowed' : ''}`}>
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-                    </svg>
-                    {fileName ? `Arquivo: ${fileName}` : 'Escolher Arquivo CSV'}
-                </label>
-                <input id="file-upload" type="file" accept=".csv" onChange={handleFileUpload} className="hidden" disabled={!scriptsLoaded} />
-
-                <div className='flex flex-col sm:flex-row gap-4'>
-                    <button 
-                        onClick={downloadTemplate} 
-                        className="w-full bg-sky-600 hover:bg-sky-500 text-white font-bold py-3 px-4 rounded-lg transition-colors duration-300 flex items-center justify-center"
-                    >
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                        </svg>
-                        Baixar Modelo
-                    </button>
-
-                    <button 
-                        onClick={generatePDF} 
-                        disabled={loading || csvData.length === 0 || !scriptsLoaded} 
-                        className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-500 disabled:cursor-not-allowed text-white font-bold py-3 px-4 rounded-lg transition-colors duration-300 flex items-center justify-center"
-                    >
-                        {loading ? (
-                            <><svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>Gerando...</>
-                        ) : 'Gerar Etiquetas'}
-                    </button>
-                </div>
-            </div>
+      <div className="max-w-2xl mx-auto bg-white rounded-lg shadow-xl border-t-8 border-[#FF8C00] overflow-hidden">
+        
+        <div className="p-6 text-center border-b border-gray-100">
+          <div className="h-20 flex items-center justify-center mb-4">
+            <img 
+              src={`/logo.png?v=${timestamp}`} 
+              alt="Agetherm Logo" 
+              className="max-h-full" 
+              onError={(e) => {
+                (e.target as HTMLImageElement).src = 'https://via.placeholder.com/200x80?text=AGETHERM';
+              }}
+            />
+          </div>
+          <h1 className="text-2xl font-extrabold text-[#002B5B]">GERADOR DE ETIQUETAS MASTER</h1>
         </div>
+
+        <div className="p-8 space-y-8">
+          
+          {error && (
+            <div className="p-4 bg-red-100 text-red-800 rounded-lg text-center font-bold border border-red-200 text-sm">
+              {error}
+            </div>
+          )}
+
+          <div className="space-y-6">
+            <div>
+              <label className={labelStyles}>Faça o upload do arquivo CSV</label>
+              <label className="flex items-center gap-3 cursor-pointer group border-2 border-dashed border-gray-200 p-6 rounded-lg hover:bg-gray-50 transition-all">
+                <div className="bg-[#002B5B] text-white px-5 py-2 rounded font-bold text-xs group-hover:bg-[#001f42] transition-colors uppercase shadow-sm">
+                  Escolher CSV
+                </div>
+                <span className="text-gray-600 text-sm font-semibold flex-1 truncate">
+                  {fileName || "Nenhum arquivo selecionado"}
+                </span>
+                <input 
+                  type="file" 
+                  accept=".csv" 
+                  className="hidden" 
+                  onChange={handleFileUpload} 
+                  disabled={!scriptsLoaded}
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <button 
+                type="button"
+                onClick={downloadTemplate}
+                className="flex items-center justify-center gap-2 bg-gray-200 text-[#002B5B] py-4 rounded-lg font-bold text-xs hover:bg-gray-300 transition-colors uppercase"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                Modelo CSV
+              </button>
+
+              <button 
+                type="button"
+                onClick={generatePDF}
+                disabled={loading || csvData.length === 0 || !scriptsLoaded}
+                className="bg-[#FF8C00] text-white py-4 rounded-lg font-bold text-sm hover:bg-[#e67e00] transition-colors disabled:bg-gray-300 shadow-md flex items-center justify-center gap-2 uppercase"
+              >
+                {loading ? "Preparando ZIP..." : "Gerar Etiquetas ZIP"}
+              </button>
+            </div>
+          </div>
+
+          {!scriptsLoaded && (
+             <p className="text-center text-xs text-gray-400 animate-pulse uppercase font-bold tracking-widest">
+               Carregando bibliotecas do sistema...
+             </p>
+          )}
+
+        </div>
+      </div>
+      
     </div>
   );
 }
