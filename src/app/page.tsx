@@ -194,7 +194,7 @@ export default function EtiquetasMasterPage() {
       const zipUrl = URL.createObjectURL(zipContent);
       const link = document.createElement('a');
       link.href = zipUrl;
-      link.download = "etiquetas_master_agetherm.zip";
+      link.download = "etiquetas_obramax_agetherm.zip";
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -211,7 +211,7 @@ export default function EtiquetasMasterPage() {
   return (
     <div className="min-h-screen bg-gray-100 p-4 md:p-8 font-sans">
       <Head>
-        <title>Agetherm - Gerador de Etiquetas Master</title>
+        <title>Agetherm - Gerador de Etiquetas Obramax</title>
       </Head>
 
       <div className="max-w-2xl mx-auto bg-white rounded-lg shadow-xl border-t-8 border-[#FF8C00] overflow-hidden">
@@ -227,7 +227,7 @@ export default function EtiquetasMasterPage() {
               }}
             />
           </div>
-          <h1 className="text-2xl font-extrabold text-[#002B5B]">GERADOR DE ETIQUETAS MASTER</h1>
+          <h1 className="text-2xl font-extrabold text-[#002B5B]">GERADOR DE ETIQUETAS OBRAMAX</h1>
         </div>
 
         <div className="p-8 space-y-8">
